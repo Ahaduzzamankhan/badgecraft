@@ -155,6 +155,42 @@ tests/                       Vitest unit and API integration tests
 scripts/generate-icons.ts    icon library generator
 ```
 
+## Use in your README
+
+Live instance: `https://badgecraft-chi.vercel.app`. Copy an image URL and wrap it in Markdown.
+
+```md
+<!-- Static custom badge -->
+![downloads](https://badgecraft-chi.vercel.app/api/v1/badge/custom.svg?label=downloads&value=361&icon=download)
+
+<!-- Theme + animation -->
+![downloads](https://badgecraft-chi.vercel.app/api/v1/badge/custom.svg?theme=glass&label=downloads&value=60&icon=circle-check&animation=shine)
+
+<!-- GitHub: stars, latest release, workflow build status -->
+![stars](https://badgecraft-chi.vercel.app/api/v1/badge/github/stars/vercel/next.js.svg)
+![release](https://badgecraft-chi.vercel.app/api/v1/badge/github/version/vercel/next.js.svg)
+![build](https://badgecraft-chi.vercel.app/api/v1/badge/github/workflow/OWNER/REPO/ci.yml.svg)
+
+<!-- npm: version and downloads (scope packages as %40scope%2Fname) -->
+![npm](https://badgecraft-chi.vercel.app/api/v1/badge/npm/version/react.svg)
+![npm downloads](https://badgecraft-chi.vercel.app/api/v1/badge/npm/downloads/react.svg)
+
+<!-- Any JSON API: pointer is a JSON pointer to the value -->
+![stars](https://badgecraft-chi.vercel.app/api/v1/badge/json.svg?url=https%3A%2F%2Fapi.github.com%2Frepos%2Fvercel%2Fnext.js&pointer=/stargazers_count&label=stars)
+
+<!-- Website checks -->
+![uptime](https://badgecraft-chi.vercel.app/api/v1/badge/uptime/example.com.svg)
+![latency](https://badgecraft-chi.vercel.app/api/v1/badge/uptime/latency/example.com.svg)
+
+<!-- Status and counter -->
+![api](https://badgecraft-chi.vercel.app/api/v1/badge/status.svg?status=operational&label=api)
+![views](https://badgecraft-chi.vercel.app/api/v1/badge/counter.svg?id=my-readme&label=views)
+```
+
+Add `&theme=glass`, `&label=...`, `&labelColor=%23...&valueColor=%23...`, `&icon=...` or
+`&animation=shine|pulse|count|gradient|icon|loading` to any badge URL. Use the
+[editor](https://badgecraft-chi.vercel.app/editor) to build a badge and copy its Markdown or URL.
+
 ## Attributes
 
 Icon glyphs come from Lucide (ISC license) and Simple Icons (CC0). Brand names and logos belong to

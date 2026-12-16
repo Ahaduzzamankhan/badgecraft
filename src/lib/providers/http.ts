@@ -55,7 +55,8 @@ export async function fetchJson<T = unknown>(url: string, options: FetchJsonOpti
     let data: unknown;
     try {
       const text = await response.text();
-      if (text.length > 2_000_000) throw new Error("too large");
+      // GitHub release lists with many assets can reach several MB.
+      if (text.length > 8_000_000) throw new Error("too large");
       data = JSON.parse(text);
     } catch {
       throw new ProviderError("invalid upstream response", 502);
