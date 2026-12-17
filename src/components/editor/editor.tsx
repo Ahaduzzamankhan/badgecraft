@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { Download, Loader2, RefreshCw, RotateCcw, Save, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, Loader2, Plus, RefreshCw, RotateCcw, Save, Sparkles, Trash2 } from "lucide-react";
 import type { BadgeAnimation, BadgeConfig, FontKey, GradientTarget, ThemeName } from "@/lib/badge/types";
 import { FONT_KEYS } from "@/lib/badge/types";
 import { FONT_LABELS } from "@/lib/badge/typography";
@@ -12,11 +12,13 @@ import { resolveIconId, type IconListEntry } from "@/lib/badge/icons";
 import type { MetricMeta, ProviderMeta } from "@/lib/providers/types";
 import {
   badgeAltText,
+  buildBadgeRowUrl,
   buildCustomBadgeUrl,
   buildProviderBadgeUrl,
   htmlSnippet,
   markdownSnippet,
   slugify,
+  type BadgeRowItemInput,
 } from "@/lib/client/badge-url";
 import { getBaseUrl, getSettings, getWorkspaceToken, workspaceHeaders } from "@/lib/client/workspace";
 import { Button } from "@/components/ui/button";
@@ -42,8 +44,24 @@ interface SourceState {
   params: Record<string, string>;
 }
 
-type Mode = "design" | "live";
+type Mode = "design" | "live" | "row";
 type SnippetTab = "markdown" | "html" | "url" | "svg";
+
+type RowKind = "custom" | "provider" | "live";
+
+interface RowItemState {
+  uid: number;
+  kind: RowKind;
+  label: string;
+  value: string;
+  icon: string;
+  provider: string;
+  metric: string;
+  params: Record<string, string>;
+  liveId: string;
+}
+
+const MAX_ROW_ITEMS = 20;
 
 const WEIGHTS = [400, 500, 600, 700, 800];
 
@@ -128,6 +146,59 @@ function defaultSource(providers: ProviderMeta[], providerId?: string, metricId?
   return { provider: provider.id, metric: metric?.id ?? "", params };
 }
 
+function providerRowItem(providers: ProviderMeta[], providerId: string, metricId?: string): SourceState {
+  return defaultSource(providers, providerId, metricId);
+}
+
+function makeRowItem(uid: number, kind: RowKind, providers: ProviderMeta[]): RowItemState {
+  const base: RowItemState = {
+    uid,
+    kind,
+    label: "",
+    value: "",
+    icon: "star",
+    provider: "github",
+    metric: "stars",
+    params: {},
+    liveId: "",
+  };
+  if (kind === "custom") return { ...base, label: "downloads", value: "361", icon: "download" };
+  if (kind === "provider") {
+    const source = providerRowItem(providers, "github");
+    return { ...base, provider: source.provider, metric: source.metric, params: source.params };
+  }
+  return base;
+}
+
+function defaultRowItems(providers: ProviderMeta[]): RowItemState[] {
+  const npm = providerRowItem(providers, "npm", "version");
+  return [
+    { ...makeRowItem(1, "custom", providers), label: "downloads", value: "361", icon: "download" },
+    { ...makeRowItem(2, "custom", providers), label: "build", value: "passing", icon: "workflow" },
+    { ...makeRowItem(3, "provider", providers) },
+    {
+      ...makeRowItem(4, "provider", providers),
+      provider: npm.provider,
+      metric: npm.metric,
+      params: npm.params,
+    },
+    { ...makeRowItem(5, "custom", providers), label: "uptime", value: "up", icon: "activity" },
+  ];
+}
+
+function toRowInput(item: RowItemState): BadgeRowItemInput {
+  if (item.kind === "live") return { liveId: item.liveId.trim() };
+  if (item.kind === "provider") {
+    return {
+      provider: item.provider,
+      metric: item.metric,
+      params: item.params,
+      label: item.label.trim() || undefined,
+    };
+  }
+  return { label: item.label, value: item.value, icon: item.icon.trim() || undefined };
+}
+
 export function Editor({ providers, icons, themes }: EditorProps) {
   const searchParams = useSearchParams();
 
@@ -150,6 +221,14 @@ export function Editor({ providers, icons, themes }: EditorProps) {
   const [saveMessage, setSaveMessage] = React.useState("");
   const [snippetTab, setSnippetTab] = React.useState<SnippetTab>("markdown");
   const [baseUrl, setBaseUrl] = React.useState("");
+  const rowUidRef = React.useRef(100);
+  const [rowItems, setRowItems] = React.useState<RowItemState[]>(() => defaultRowItems(providers));
+  const [rowSvg, setRowSvg] = React.useState("");
+  const [rowLoading, setRowLoading] = React.useState(false);
+  const [rowError, setRowError] = React.useState<string | null>(null);
+  const [badgeGap, setBadgeGap] = React.useState(8);
+  const [rowGapValue, setRowGapValue] = React.useState(6);
+  const [rowCols, setRowCols] = React.useState(0);
 
   const provider = providers.find((item) => item.id === source.provider) ?? providers[0];
   const metric: MetricMeta | undefined = provider
@@ -203,6 +282,7 @@ export function Editor({ providers, icons, themes }: EditorProps) {
       }
     }
     if (searchParams.get("tab")) setTab(searchParams.get("tab") as string);
+    if (searchParams.get("mode") === "row" || searchParams.get("tab") === "row") setMode("row");
     setMounted(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -283,9 +363,22 @@ export function Editor({ providers, icons, themes }: EditorProps) {
     });
   }, [baseUrl, provider, metric, source.params, config, liveLabel]);
 
+  const rowUrlData = React.useMemo(
+    () =>
+      buildBadgeRowUrl(baseUrl, rowItems.map(toRowInput), {
+        style: { theme: config.theme ?? "premium-dark", height: config.height },
+        gap: badgeGap,
+        rowGap: rowGapValue,
+        cols: rowCols,
+      }),
+    [baseUrl, rowItems, config.theme, config.height, badgeGap, rowGapValue, rowCols],
+  );
+
   const livePath = liveUrlData?.path ?? "";
-  const absoluteUrl = mode === "design" ? designUrl.url : liveUrlData?.url ?? "";
-  const requestPath = mode === "design" ? designUrl.path : livePath;
+  const rowPath = rowUrlData.path;
+  const absoluteUrl =
+    mode === "design" ? designUrl.url : mode === "row" ? rowUrlData.url : liveUrlData?.url ?? "";
+  const requestPath = mode === "design" ? designUrl.path : mode === "row" ? rowPath : livePath;
 
   const designSvg = React.useMemo(() => {
     if (mode !== "design") return "";
@@ -296,7 +389,33 @@ export function Editor({ providers, icons, themes }: EditorProps) {
     }
   }, [mode, config]);
 
-  const previewSvg = mode === "design" ? designSvg : liveSvg;
+  const previewSvg = mode === "design" ? designSvg : mode === "row" ? rowSvg : liveSvg;
+
+  // Row preview comes from the production row endpoint: one SVG, one request.
+  React.useEffect(() => {
+    if (mode !== "row" || !rowPath) return;
+    const controller = new AbortController();
+    setRowLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const separator = rowPath.includes("?") ? "&" : "?";
+        const response = await fetch(`${rowPath}${separator}_=${tick}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        setRowSvg(await response.text());
+        setRowError(response.ok ? null : `API returned ${response.status}`);
+      } catch (error) {
+        if ((error as Error).name !== "AbortError") setRowError("Could not reach the badge API.");
+      } finally {
+        setRowLoading(false);
+      }
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [mode, rowPath, tick]);
 
   // Live preview always comes from the production API endpoint.
   React.useEffect(() => {
@@ -382,9 +501,21 @@ export function Editor({ providers, icons, themes }: EditorProps) {
   }, [savedId, mode]);
 
   const alt =
-    mode === "live"
-      ? liveLabel.trim() || `${provider?.name ?? "Live"} ${metric?.name ?? ""}`.trim() || "badge"
-      : badgeAltText(config.label, config.value);
+    mode === "row"
+      ? `Badges: ${rowItems
+          .map((item) =>
+            item.kind === "custom"
+              ? `${item.label} ${item.value}`.trim()
+              : item.kind === "provider"
+                ? item.label.trim() || `${item.provider} ${item.metric}`
+                : "live badge",
+          )
+          .filter(Boolean)
+          .join(", ")
+          .slice(0, 120)}`
+      : mode === "live"
+        ? liveLabel.trim() || `${provider?.name ?? "Live"} ${metric?.name ?? ""}`.trim() || "badge"
+        : badgeAltText(config.label, config.value);
 
   const snippets: Record<SnippetTab, string> = {
     markdown: markdownSnippet(alt, absoluteUrl),
@@ -457,6 +588,32 @@ export function Editor({ providers, icons, themes }: EditorProps) {
     setSaveMessage("Configuration reset to defaults.");
   };
 
+  const updateRowItem = React.useCallback((uid: number, patch: Partial<RowItemState>) => {
+    setRowItems((list) => list.map((item) => (item.uid === uid ? { ...item, ...patch } : item)));
+  }, []);
+
+  const moveRowItem = (index: number, direction: -1 | 1) => {
+    setRowItems((list) => {
+      const nextIndex = index + direction;
+      if (nextIndex < 0 || nextIndex >= list.length) return list;
+      const next = [...list];
+      const [moved] = next.splice(index, 1);
+      next.splice(nextIndex, 0, moved as RowItemState);
+      return next;
+    });
+  };
+
+  const setRowProvider = (item: RowItemState, providerId: string) => {
+    const source = providerRowItem(providers, providerId);
+    updateRowItem(item.uid, { provider: source.provider, metric: source.metric, params: source.params });
+  };
+
+  const addRowItem = (kind: RowKind) => {
+    if (rowItems.length >= MAX_ROW_ITEMS) return;
+    rowUidRef.current += 1;
+    setRowItems((list) => [...list, makeRowItem(rowUidRef.current, kind, providers)]);
+  };
+
   const downloadSvg = () => {
     if (!previewSvg) return;
     const blob = new Blob([previewSvg], { type: "image/svg+xml;charset=utf-8" });
@@ -511,21 +668,262 @@ export function Editor({ providers, icons, themes }: EditorProps) {
 
   const gradientEnabled = Boolean(config.gradientFrom && config.gradientTo);
 
+  // The combined library can contain the same id in both icon sets (e.g.
+  // "github"); the datalist only needs each id once.
+  const rowIconOptions = icons.filter(
+    (icon, index, arr) => arr.findIndex((other) => other.id === icon.id) === index,
+  );
+
+  const rowPanel = (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <SectionTitle description="Every badge below is rendered into ONE SVG by the row endpoint: one URL, one CDN cache entry, one request — instead of one image per badge.">
+          Badges in this row
+        </SectionTitle>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-foreground">
+          {rowItems.length} badges · 1 request
+        </span>
+      </div>
+
+      <datalist id="row-icon-options">
+        {rowIconOptions.map((icon) => (
+          <option key={icon.id} value={icon.id} />
+        ))}
+      </datalist>
+
+      <div className="space-y-3">
+        {rowItems.map((item, index) => {
+          const itemProvider = providers.find((entry) => entry.id === item.provider) ?? providers[0];
+          const itemMetric =
+            itemProvider?.metrics.find((entry) => entry.id === item.metric) ?? itemProvider?.metrics[0];
+          return (
+            <div key={item.uid} className="space-y-3 rounded-lg border border-border bg-background/40 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[11px] text-muted-foreground">#{index + 1}</span>
+                <Select
+                  value={item.kind}
+                  onChange={(event) => {
+                    const kind = event.target.value as RowKind;
+                    const fresh = makeRowItem(rowUidRef.current + 1, kind, providers);
+                    updateRowItem(item.uid, {
+                      kind,
+                      label: kind === "custom" ? item.label || fresh.label : item.label,
+                      icon: kind === "custom" ? item.icon || fresh.icon : item.icon,
+                      provider: fresh.provider,
+                      metric: fresh.metric,
+                      params: fresh.params,
+                    });
+                  }}
+                  aria-label={`Badge ${index + 1} type`}
+                  className="w-[160px] flex-1 sm:flex-none"
+                >
+                  <option value="custom">Custom badge</option>
+                  <option value="provider">Live provider</option>
+                  <option value="live">Saved badge</option>
+                </Select>
+                <div className="ml-auto flex items-center gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    disabled={index === 0}
+                    onClick={() => moveRowItem(index, -1)}
+                    aria-label={`Move badge ${index + 1} earlier`}
+                  >
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    disabled={index === rowItems.length - 1}
+                    onClick={() => moveRowItem(index, 1)}
+                    aria-label={`Move badge ${index + 1} later`}
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    disabled={rowItems.length <= 1}
+                    onClick={() => setRowItems((list) => list.filter((entry) => entry.uid !== item.uid))}
+                    aria-label={`Remove badge ${index + 1}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+
+              {item.kind === "custom" ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Label">
+                    <Input value={item.label} maxLength={48} onChange={(e) => updateRowItem(item.uid, { label: e.target.value })} placeholder="downloads" />
+                  </Field>
+                  <Field label="Value">
+                    <Input value={item.value} maxLength={80} onChange={(e) => updateRowItem(item.uid, { value: e.target.value })} placeholder="361" />
+                  </Field>
+                  <Field label="Icon id" hint="Leave empty for no icon. Type to search 130+ icons.">
+                    <Input
+                      value={item.icon}
+                      list="row-icon-options"
+                      spellCheck={false}
+                      onChange={(e) => updateRowItem(item.uid, { icon: e.target.value })}
+                      placeholder="download"
+                      className="font-mono text-xs"
+                    />
+                  </Field>
+                </div>
+              ) : null}
+
+              {item.kind === "provider" ? (
+                <div className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Provider">
+                      <Select value={item.provider} onChange={(e) => setRowProvider(item, e.target.value)}>
+                        {providers.map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <Field label="Metric">
+                      <Select
+                        value={item.metric}
+                        onChange={(e) => {
+                          const source = providerRowItem(providers, item.provider, e.target.value);
+                          updateRowItem(item.uid, { metric: source.metric, params: source.params });
+                        }}
+                      >
+                        {(itemProvider?.metrics ?? []).map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  {itemMetric && itemMetric.params.length > 0 ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {itemMetric.params.map((param) => (
+                        <Field key={param.name} label={param.name} hint={param.description}>
+                          <Input
+                            value={item.params[param.name] ?? ""}
+                            placeholder={param.example}
+                            spellCheck={false}
+                            onChange={(e) =>
+                              updateRowItem(item.uid, {
+                                params: { ...item.params, [param.name]: e.target.value },
+                              })
+                            }
+                          />
+                        </Field>
+                      ))}
+                    </div>
+                  ) : null}
+                  <Field label="Label override" hint="Optional. Empty uses the provider's label.">
+                    <Input value={item.label} maxLength={48} onChange={(e) => updateRowItem(item.uid, { label: e.target.value })} placeholder={itemMetric?.defaultLabel ?? "automatic"} />
+                  </Field>
+                </div>
+              ) : null}
+
+              {item.kind === "live" ? (
+                <Field label="Saved badge id" hint="Create one in Design/Live mode, then paste its id from the dashboard.">
+                  <Input
+                    value={item.liveId}
+                    spellCheck={false}
+                    onChange={(e) => updateRowItem(item.uid, { liveId: e.target.value })}
+                    placeholder="saved badge id"
+                    className="font-mono text-xs"
+                  />
+                </Field>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" onClick={() => addRowItem("custom")} disabled={rowItems.length >= MAX_ROW_ITEMS}>
+          <Plus className="h-3.5 w-3.5" /> Custom badge
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => addRowItem("provider")} disabled={rowItems.length >= MAX_ROW_ITEMS}>
+          <Plus className="h-3.5 w-3.5" /> Provider badge
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => addRowItem("live")} disabled={rowItems.length >= MAX_ROW_ITEMS}>
+          <Plus className="h-3.5 w-3.5" /> Saved badge
+        </Button>
+        <span className="self-center text-[11px] text-muted-foreground">
+          {rowItems.length}/{MAX_ROW_ITEMS}
+        </span>
+      </div>
+
+      <div className="space-y-3 border-t border-border pt-5">
+        <SectionTitle description="Shared by every badge in the row. Per-badge colors and icons stay on each item.">
+          Row layout and style
+        </SectionTitle>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Shared theme">
+            <Select
+              value={config.theme ?? "premium-dark"}
+              onChange={(e) => applyTheme(e.target.value as ThemeName)}
+            >
+              {themes.map((theme) => (
+                <option key={theme.id} value={theme.id}>
+                  {theme.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <NumberField label="Badge height" value={config.height ?? 28} min={16} max={56} unit="px" onChange={setHeight} />
+          <NumberField label="Gap between badges" value={badgeGap} min={0} max={32} unit="px" onChange={setBadgeGap} />
+          <NumberField label="Gap between rows" value={rowGapValue} min={0} max={32} unit="px" onChange={setRowGapValue} />
+          <NumberField
+            label="Badges per row"
+            value={rowCols}
+            min={0}
+            max={MAX_ROW_ITEMS}
+            hint="0 = one single row. Use a smaller number so the strip wraps neatly on phones."
+            onChange={setRowCols}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setMode("row");
+              setTick((value) => value + 1);
+            }}
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh preview
+          </Button>
+        </div>
+        <p className="rounded-lg border border-border bg-background/40 p-3 text-xs leading-relaxed text-muted-foreground">
+          One Markdown line replaces one image tag per badge. The row has a single ETag and is cached as a
+          single CDN entry (freshest item wins), so GitHub&apos;s image proxy and your visitors each fetch it
+          once — your badge origin is not involved at all on cache hits.
+        </p>
+      </div>
+    </div>
+  );
+
   // -------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
+    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-10 lg:px-8">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Badge editor</h1>
+        <div className="min-w-0">
+          <h1 className="text-[clamp(1.6rem,4vw,2.25rem)] font-semibold leading-tight tracking-tight">Badge editor</h1>
           <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-            Design a badge by hand or connect live data. Design previews use the production renderer;
-            live previews call the production API endpoint.
+            Design a badge by hand, connect live data, or combine up to 20 badges into one row URL —
+            one request instead of one per badge.
           </p>
         </div>
-        <div className="inline-flex w-fit rounded-lg border border-border bg-secondary/50 p-1" role="group" aria-label="Editor mode">
-          {(["design", "live"] as const).map((option) => (
+        <div className="inline-flex w-full shrink-0 rounded-lg border border-border bg-secondary/50 p-1 sm:w-auto" role="group" aria-label="Editor mode">
+          {(["design", "live", "row"] as const).map((option) => (
             <button
               key={option}
               type="button"
@@ -535,11 +933,11 @@ export function Editor({ providers, icons, themes }: EditorProps) {
                 if (option === "live" && !metric) setSource(defaultSource(providers));
               }}
               className={cn(
-                "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                "min-h-9 flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:flex-none",
                 mode === option ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {option === "design" ? "Design" : "Live data"}
+              {option === "design" ? "Design" : option === "live" ? "Live data" : "Badge row"}
             </button>
           ))}
         </div>
@@ -552,10 +950,23 @@ export function Editor({ providers, icons, themes }: EditorProps) {
             <CardContent className="p-4">
               <div className="flex items-center justify-between gap-2 pb-3">
                 <span className="text-xs font-medium text-muted-foreground">
-                  {mode === "design" ? "Live preview" : "Live data preview"}
+                  {mode === "design" ? "Live preview" : mode === "row" ? "Badge row preview" : "Live data preview"}
                 </span>
                 <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  {mode === "live" ? (
+                  {mode === "row" ? (
+                    rowLoading ? (
+                      <>
+                        <Loader2 className="h-3 w-3 animate-spin" /> Fetching row
+                      </>
+                    ) : rowError ? (
+                      <span className="text-destructive">{rowError}</span>
+                    ) : (
+                      <>
+                        <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                        1 request · HTTP 200
+                      </>
+                    )
+                  ) : mode === "live" ? (
                     liveLoading ? (
                       <>
                         <Loader2 className="h-3 w-3 animate-spin" /> Fetching
@@ -576,15 +987,18 @@ export function Editor({ providers, icons, themes }: EditorProps) {
                   )}
                 </span>
               </div>
-              <div className="flex min-h-[168px] items-center justify-center overflow-hidden rounded-lg border border-border bg-dots p-6">
+              <div className="flex min-h-[168px] items-center justify-center overflow-x-auto rounded-lg border border-border bg-dots p-4 scrollbar-thin sm:p-6">
                 {previewSvg ? (
                   <div
-                    className="max-w-full [&>svg]:block [&>svg]:h-auto [&>svg]:max-w-full"
+                    className={cn(
+                      "[&>svg]:block [&>svg]:h-auto",
+                      mode === "row" ? "mx-auto [&>svg]:max-w-none" : "max-w-full [&>svg]:max-w-full",
+                    )}
                     dangerouslySetInnerHTML={{ __html: previewSvg }}
                   />
                 ) : (
                   <span className="text-sm text-muted-foreground">
-                    {mode === "live" ? "Waiting for live data..." : "Preview unavailable"}
+                    {mode === "live" || mode === "row" ? "Waiting for live data..." : "Preview unavailable"}
                   </span>
                 )}
               </div>
@@ -606,6 +1020,13 @@ export function Editor({ providers, icons, themes }: EditorProps) {
             </Button>
           </div>
 
+          {mode === "row" ? (
+            <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 text-xs leading-relaxed text-muted-foreground">
+              <span className="font-medium text-foreground">Rows are just URLs — nothing to save.</span> Copy the
+              Markdown below and paste it into your README. To include a live badge, save it first (Design or
+              Live data mode), then add it here by its saved id.
+            </div>
+          ) : (
           <div className="space-y-2 rounded-xl border border-border bg-card/60 p-4">
             <div className="flex flex-col gap-2 sm:flex-row">
               <Input
@@ -643,6 +1064,7 @@ export function Editor({ providers, icons, themes }: EditorProps) {
               </p>
             ) : null}
           </div>
+          )}
 
           <Card>
             <CardContent className="space-y-2 p-4">
@@ -677,6 +1099,9 @@ export function Editor({ providers, icons, themes }: EditorProps) {
 
         {/* Right column: controls */}
         <div className="rounded-xl border border-border bg-card/60 p-4 sm:p-5">
+          {mode === "row" ? (
+            rowPanel
+          ) : (
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="w-full justify-start">
               <TabsTrigger value="design">Design</TabsTrigger>
@@ -1028,6 +1453,7 @@ export function Editor({ providers, icons, themes }: EditorProps) {
               </TabsContent>
             </div>
           </Tabs>
+          )}
         </div>
       </div>
     </div>

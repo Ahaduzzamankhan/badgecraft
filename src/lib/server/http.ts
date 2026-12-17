@@ -107,21 +107,30 @@ export function corsPreflight(): Response {
   });
 }
 
-/** Cache-Control presets. */
+/**
+ * Cache-Control presets.
+ *
+ * Long shared-cache lifetimes are deliberate: badge responses are embedded
+ * as images in READMEs, so every cache miss is a billable CDN/origin
+ * request. A badge URL fully determines its content (static badges) or its
+ * freshness window (provider/live TTLs), so browsers and CDNs can safely
+ * reuse a response for the whole window instead of revalidating per view.
+ * Stale serving covers upstream/CDN outages.
+ */
 export const CACHE = {
-  /** Static custom badges: identical for every caller. */
-  custom: "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
+  /** Static custom badges (and static rows): identical for every caller. */
+  custom: "public, max-age=3600, s-maxage=604800, stale-while-revalidate=604800, stale-if-error=86400",
   /** Generated error responses: never cache. */
   none: "no-store",
-  /** Provider badges: CDN caches for ttl seconds, browsers revalidate. */
+  /** Provider badges: fresh for ttl everywhere, then stale-while-revalidate. */
   provider(ttlSeconds: number): string {
     const ttl = Math.max(15, Math.round(ttlSeconds));
     const swr = Math.min(ttl * 4, 86400);
-    return `public, max-age=0, s-maxage=${ttl}, stale-while-revalidate=${swr}`;
+    return `public, max-age=${ttl}, s-maxage=${ttl}, stale-while-revalidate=${swr}, stale-if-error=86400`;
   },
   /** Live saved badges: CDN caches for the configured refresh interval. */
   live(refreshSeconds: number): string {
     const ttl = Math.max(15, Math.round(refreshSeconds));
-    return `public, max-age=0, s-maxage=${ttl}, stale-while-revalidate=${Math.min(ttl * 2, 3600)}`;
+    return `public, max-age=${ttl}, s-maxage=${ttl}, stale-while-revalidate=${Math.min(ttl * 2, 3600)}, stale-if-error=86400`;
   },
 } as const;

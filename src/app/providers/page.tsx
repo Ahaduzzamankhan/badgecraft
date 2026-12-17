@@ -34,10 +34,11 @@ export default function ProvidersPage() {
   const metrics = totalMetricCount();
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+    <div className="shell py-10 sm:py-14">
       <header className="max-w-2xl">
-        <h1 className="text-3xl font-semibold tracking-tight">Providers</h1>
-        <p className="mt-2 text-muted-foreground">
+        <p className="eyebrow">Data sources</p>
+        <h1 className="mt-3 text-balance text-[clamp(1.9rem,5vw,2.75rem)] font-semibold leading-tight tracking-tight">Providers</h1>
+        <p className="mt-3 leading-relaxed text-muted-foreground">
           {providers.length} providers and {metrics} metrics, each with its own validation, caching and
           error handling. Tokens are optional and always server-side.
         </p>

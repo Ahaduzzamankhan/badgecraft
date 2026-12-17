@@ -259,11 +259,27 @@ function valueTextElement(
   return className ? `<g class="${className}">${text}</g>` : text;
 }
 
+export interface RenderOptions {
+  /**
+   * Extra suffix mixed into every generated element id. Badge rows render
+   * several badges into one document, so each part needs unique ids even
+   * when two badges have identical configs.
+   */
+  idSalt?: string | number;
+}
+
 /** Render a fully resolved config to an SVG string. */
-export function renderResolvedBadge(resolved: ResolvedBadgeConfig): string {
+export function renderResolvedBadge(
+  resolved: ResolvedBadgeConfig,
+  options: RenderOptions = {},
+): string {
   const layout = computeLayout({ label: resolved.label, value: resolved.value, style: resolved });
   const { width: W, height: H, radius } = layout;
-  const id = badgeId(resolved);
+  const salt =
+    options.idSalt === undefined || options.idSalt === ""
+      ? ""
+      : `-${String(options.idSalt).replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const id = `${badgeId(resolved)}${salt}`;
 
   const clipId = `clip-${id}`;
   const sheenId = `sh-${id}`;
@@ -376,8 +392,8 @@ export function renderResolvedBadge(resolved: ResolvedBadgeConfig): string {
 }
 
 /** Resolve a user config and render it. The main public entry point. */
-export function renderBadge(config: BadgeConfig): string {
-  return renderResolvedBadge(resolveConfig(config));
+export function renderBadge(config: BadgeConfig, options: RenderOptions = {}): string {
+  return renderResolvedBadge(resolveConfig(config), options);
 }
 
 /** Render a red error badge used for API error responses. */

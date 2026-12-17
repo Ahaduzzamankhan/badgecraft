@@ -68,7 +68,7 @@ describe("custom badge endpoint", () => {
     const svg = await svgBody(response);
     expect(svg).toContain(">DOCS</text>");
     expect(svg).toContain(">passing</text>");
-    expect(response.headers.get("cache-control")).toContain("s-maxage=86400");
+    expect(response.headers.get("cache-control")).toContain("s-maxage=604800");
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
     expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(response.headers.get("cross-origin-resource-policy")).toBe("cross-origin");

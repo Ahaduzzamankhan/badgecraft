@@ -1,12 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { ArrowRight, ExternalLink } from "lucide-react";
+import { ArrowRight, ExternalLink, Rows3 } from "lucide-react";
 import { BadgeInline } from "@/components/badge-inline";
+import { CopyButton } from "@/components/copy-button";
 import { buttonVariants } from "@/components/ui/button";
 import type { BadgeConfig } from "@/lib/badge/types";
 import { brandHex } from "@/lib/badge/icons";
 import { TECH_CATEGORIES, TECH_TEMPLATES, contrastText } from "@/lib/tech-catalog";
-import { buildProviderBadgeUrl } from "@/lib/client/badge-url";
+import { buildBadgeRowUrl, buildProviderBadgeUrl, markdownSnippet } from "@/lib/client/badge-url";
 import { getProvider } from "@/lib/providers/registry";
 import { cn } from "@/lib/utils";
 
@@ -47,15 +48,55 @@ function templateConfig(name: string, icon: string, color: string | null | undef
 }
 
 export default function ExplorePage() {
+  const examplesRow = buildBadgeRowUrl(
+    "",
+    LIVE_EXAMPLES.map((example) => ({
+      provider: example.provider,
+      metric: example.metric,
+      params: example.params,
+    })),
+    { gap: 8, rowGap: 6, cols: 4 },
+  );
+  const examplesRowMarkdown = markdownSnippet(
+    "Live badges",
+    `https://your-app.vercel.app${examplesRow.path}`,
+  );
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+    <div className="shell py-10 sm:py-14">
       <header className="max-w-2xl">
-        <h1 className="text-3xl font-semibold tracking-tight">Explore badges</h1>
-        <p className="mt-2 text-muted-foreground">
+        <p className="eyebrow">Gallery</p>
+        <h1 className="mt-3 text-balance text-[clamp(1.9rem,5vw,2.75rem)] font-semibold leading-tight tracking-tight">
+          Explore badges
+        </h1>
+        <p className="mt-3 leading-relaxed text-muted-foreground">
           Live examples from real providers, ready-to-use technology templates and custom data badges.
           Every badge is rendered by the production engine.
         </p>
       </header>
+
+      {/* All live examples below, as one badge-row request */}
+      <section className="panel mt-10 overflow-hidden" aria-label="All live examples as one badge row">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[.07] px-4 py-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Rows3 className="h-4 w-4 shrink-0 text-emerald-300" />
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-medium">All {LIVE_EXAMPLES.length} live examples, one request</h2>
+              <p className="truncate text-xs text-white/40">GET /api/v1/badge-row.svg</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+              1 REQUEST
+            </span>
+            <CopyButton text={examplesRowMarkdown} label="Copy Markdown" size="sm" variant="outline" />
+          </div>
+        </div>
+        <div className="flex justify-center overflow-x-auto bg-dots p-5 scrollbar-thin sm:p-6">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={examplesRow.path} alt="All live provider badges rendered as a single badge row" className="h-auto w-auto max-w-full" loading="lazy" />
+        </div>
+      </section>
 
       {/* Live examples */}
       <section className="mt-12">

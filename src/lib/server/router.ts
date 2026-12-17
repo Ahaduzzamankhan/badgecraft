@@ -5,11 +5,13 @@
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { renderBadge } from "@/lib/badge/renderer";
+import { renderBadgeRow } from "@/lib/badge/row";
 import type { BadgeConfig } from "@/lib/badge/types";
 import { resolveProviderBadge } from "@/lib/providers/resolve";
 import { PROVIDER_ALIASES, getProvider, listProviderMeta, totalMetricCount } from "@/lib/providers/registry";
 import { ProviderError, ProviderParamError } from "@/lib/providers/types";
 import { updateCounter } from "@/lib/providers/custom";
+import { parseBadgeRowQuery } from "./badge-row";
 import { cacheDelete, cacheGet, cacheSet, rawGet, rawIncrBy } from "./cache";
 import { SsrfError } from "./guard";
 import { ApiError, CACHE, corsPreflight, errorSvgResponse, jsonResponse, sendSvg } from "./http";
@@ -115,7 +117,7 @@ function toDefinition(definition: {
   return { config, source };
 }
 
-async function renderDefinition(definition: SavedBadgeDefinition): Promise<string> {
+async function resolveDefinitionConfig(definition: SavedBadgeDefinition): Promise<BadgeConfig> {
   if (definition.source) {
     const resolveQuery = new URLSearchParams();
     for (const [key, value] of Object.entries(definition.source.params)) resolveQuery.set(key, value);
@@ -125,9 +127,36 @@ async function renderDefinition(definition: SavedBadgeDefinition): Promise<strin
       query: resolveQuery,
       style: definition.config,
     });
-    return renderBadge(resolved.config);
+    return resolved.config;
   }
-  return renderBadge(definition.config);
+  return definition.config;
+}
+
+async function renderDefinition(definition: SavedBadgeDefinition): Promise<string> {
+  return renderBadge(await resolveDefinitionConfig(definition));
+}
+
+/** Error slot used inside a badge row when one item's upstream fails. */
+function rowErrorConfig(message: string): BadgeConfig {
+  return {
+    label: "error",
+    value: message.replace(/\s+/g, " ").trim().slice(0, 48) || "error",
+    valueColor: "#B91C1C",
+    borderColor: "#FFFFFF",
+    icon: "triangle-alert",
+    iconColor: "#FEE2E2",
+  };
+}
+
+/** Apply row/item style overrides on top of a saved badge's resolved config. */
+function applyRowStyle(base: BadgeConfig, style: BadgeConfig): BadgeConfig {
+  const out: BadgeConfig = { ...base };
+  for (const [key, value] of Object.entries(style)) {
+    if (value === undefined) continue;
+    if ((key === "label" || key === "value") && (typeof value !== "string" || value.trim() === "")) continue;
+    (out as unknown as Record<string, unknown>)[key] = value;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +279,84 @@ async function handleLiveEvents(request: Request, id: string, owner: string | nu
 }
 
 // ---------------------------------------------------------------------------
+// Badge rows: many badges, one request
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /api/v1/badge-row.svg (alias /api/v1/badge/row.svg)
+ *
+ * Renders up to 20 badges into ONE SVG document with ONE ETag and ONE CDN
+ * cache entry. That is the whole point: a README with eight badge images
+ * costs eight requests to the image proxy and eight origin cache entries;
+ * the same content as a row costs one of each. Provider items resolve in
+ * parallel through the same cached providers as single badges, and the
+ * row's cache TTL is the minimum item TTL so no item outlives its own
+ * freshness window. An upstream failure degrades only its own slot to an
+ * error badge instead of failing the whole strip.
+ */
+async function handleBadgeRow(request: Request, url: URL, ctx: RequestContext): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") throw new ApiError(405, "Method not allowed");
+  if (url.toString().length > 8192) throw new ApiError(414, "badge row URL is too long", "invalid");
+
+  const parsed = parseBadgeRowQuery(url.searchParams);
+  const configs: BadgeConfig[] = new Array(parsed.items.length) as BadgeConfig[];
+  const ttls: number[] = [];
+
+  await Promise.all(
+    parsed.items.map(async (item, index) => {
+      if (item.kind === "custom") {
+        configs[index] = item.config;
+        return;
+      }
+      if (item.kind === "live") {
+        try {
+          const record = await getSavedBadge(item.id);
+          if (!record) {
+            configs[index] = rowErrorConfig("live badge not found");
+            ttls.push(60);
+            return;
+          }
+          const resolved = await resolveDefinitionConfig(record.definition);
+          configs[index] = applyRowStyle(resolved, item.style);
+          ttls.push(Math.min(86400, Math.max(15, record.refreshSeconds || 300)));
+        } catch (error) {
+          if (error instanceof ProviderParamError || error instanceof SsrfError) throw error;
+          configs[index] = rowErrorConfig(error instanceof Error ? error.message : "live badge error");
+          ttls.push(60);
+        }
+        return;
+      }
+      // Provider item.
+      try {
+        const resolved = await resolveProviderBadge({
+          providerId: item.providerId,
+          metricId: item.metricId,
+          query: item.params,
+          style: item.style,
+        });
+        configs[index] = resolved.config;
+        ttls.push(resolved.cacheSeconds);
+      } catch (error) {
+        // Invalid parameters fail the row (400); upstream failures only
+        // degrade their own slot so the rest of the strip still renders.
+        if (error instanceof ProviderParamError || error instanceof SsrfError) throw error;
+        if (error instanceof ProviderError) {
+          configs[index] = rowErrorConfig(error.message);
+          ttls.push(60);
+          return;
+        }
+        throw error;
+      }
+    }),
+  );
+
+  const svg = renderBadgeRow(configs, { gap: parsed.gap, rowGap: parsed.rowGap, cols: parsed.cols });
+  await ctx.track("badge/badge-row");
+  const cacheControl = ttls.length > 0 ? CACHE.provider(Math.min(...ttls)) : CACHE.custom;
+  return sendSvg(request, svg, { cacheControl });
+}
+
+// ---------------------------------------------------------------------------
 // /api/v1/badge/*
 // ---------------------------------------------------------------------------
 
@@ -264,6 +371,11 @@ async function handleBadge(
   const first = stripSvg(segs[0] as string);
   const isLast = (index: number) => index === segs.length - 1;
   const clean = (index: number, segment: string) => (isLast(index) ? stripSvg(segment) : segment);
+
+  // Badge row: /api/v1/badge/row.svg?... (alias of /api/v1/badge-row.svg)
+  if (first === "row" && segs.length === 1) {
+    return handleBadgeRow(request, url, ctx);
+  }
 
   // Custom designed badge: /api/v1/badge/custom.svg?label=...&value=...
   if (first === "custom" && segs.length === 1) {
@@ -494,6 +606,10 @@ export async function handleApiRequest(request: Request): Promise<Response> {
 
     if (endpoint === "badge") {
       return await handleBadge(request, url, segments.slice(1), method, ctx);
+    }
+
+    if (stripSvg(endpoint) === "badge-row") {
+      return await handleBadgeRow(request, url, ctx);
     }
 
     if (endpoint === "badges") {

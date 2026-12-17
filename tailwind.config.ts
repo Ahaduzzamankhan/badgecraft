@@ -47,6 +47,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: [
+          "var(--font-inter)",
           "Inter",
           "Segoe UI",
           "system-ui",

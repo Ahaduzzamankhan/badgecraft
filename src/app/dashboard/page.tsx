@@ -8,10 +8,10 @@ export const metadata: Metadata = {
 
 export default function DashboardPage() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+    <div className="shell py-10 sm:py-14">
       <header className="mb-8 max-w-2xl">
-        <p className="text-sm font-medium text-white/45">Workspace</p>
-        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Dashboard</h1>
+        <p className="eyebrow">Workspace</p>
+        <h1 className="mt-3 text-balance text-[clamp(1.9rem,5vw,2.75rem)] font-semibold leading-tight tracking-tight">Dashboard</h1>
         <p className="mt-2 text-sm text-white/50">
           Saved badges, live endpoints, webhook tokens and usage for this browser workspace.
         </p>

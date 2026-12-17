@@ -20,9 +20,16 @@ Inter label and centered Space Mono value.
   - `animations.ts` CSS/SMIL animations with static fallback, no embedded JavaScript
   - `themes.ts` Premium Dark (default), Minimal, Flat, Glass, Gradient, Classic
   - `sanitizer.ts` escaping, hex validation, clamping, safe-SVG checks
+- **Badge rows — 8 badges = 1 request** (`GET /api/v1/badge-row.svg`): up to 20 badges (custom,
+  provider and saved live badges mixed) rendered into ONE SVG with one ETag and one CDN cache entry.
+  Eight separate `![]()` images would cost eight requests to GitHub's image proxy and eight origin
+  cache entries; a row costs one of each. Optional `cols=` wrapping keeps strips readable on phones.
+  The landing page hero and `/explore` use real row requests as proof.
 - **Editor** (`/editor`): instant live preview using the production renderer for design badges and
-  the production API for live provider badges. Copy SVG, Markdown, HTML or URL, download SVG, reset,
-  save to the dashboard. Compact URLs omit theme defaults.
+  the production API for live provider badges, plus a **Badge row** mode that builds a whole strip
+  (mix custom/provider/saved items, gap, wrap columns) and copies one Markdown line for all of it.
+  Copy SVG, Markdown, HTML or URL, download SVG, reset, save to the dashboard. Compact URLs omit
+  theme defaults.
 - **Providers**: GitHub, npm, PyPI, crates.io, NuGet, RubyGems, Packagist, Hex.pm, Docker Hub,
   Maven Central, GitLab, Codeberg, Gitea (self-hosted), website uptime, latency, HTTP status, SSL
   expiry, DNS, Discord, Reddit, YouTube, Twitch, Telegram, Mastodon, custom JSON, status and counters.
@@ -66,6 +73,8 @@ GET /api/v1/badge/json.svg?url=https%3A%2F%2Fapi.example.com%2Fstats.json&pointe
 GET /api/v1/badge/status.svg?status=operational
 GET /api/v1/badge/counter.svg?id=page-views&delta=1
 GET /api/v1/badge/live/<saved-id>.svg
+GET /api/v1/badge-row.svg?0.label=downloads&0.value=361&0.icon=download&1.provider=github&1.metric=stars&1.owner=vercel&1.repo=next.js&2.provider=npm&2.metric=version&2.package=react
+GET /api/v1/badge-row.svg?badgeGap=8&cols=4&item=build|passing|workflow&item=uptime|up|activity
 ```
 
 Universal provider form: `GET /api/v1/badge/:provider/:metric.svg` with path parameters in order
@@ -76,6 +85,7 @@ or query parameters with the same names. Full reference is on `/docs`.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/v1/badge/custom.svg` | Design badge from query parameters |
+| GET | `/api/v1/badge-row.svg` (alias `/api/v1/badge/row.svg`) | Up to 20 badges in ONE SVG: indexed `0.label/0.provider/0.live/...` items, global style defaults, `badgeGap`/`rowGap`/`cols` layout, or `item=label\|value\|icon` shorthand. One request, one cache entry; TTL = freshest item |
 | GET | `/api/v1/badge/:provider/:metric.svg` | Universal provider badge |
 | GET | `/api/v1/badge/live/:id.svg` | Saved badge, cached for `refreshSeconds` |
 | POST | `/api/v1/badge/live/:id/refresh` | Invalidate cache (workspace or `X-Webhook-Token`) |
@@ -90,8 +100,10 @@ or query parameters with the same names. Full reference is on `/docs`.
 
 All badge responses are `image/svg+xml; charset=utf-8` with an `ETag`, `Cache-Control`,
 `X-Content-Type-Options: nosniff`, a restrictive `Content-Security-Policy` and
-`Cross-Origin-Resource-Policy: cross-origin`. `If-None-Match` returns `304`. Validation and
-upstream errors return SVG error badges with the matching HTTP status.
+`Cross-Origin-Resource-Policy: cross-origin`. `If-None-Match` returns `304`. Static badges and static rows are cached at the edge for 7 days
+(`s-maxage=604800`); provider/live rows use the shortest item TTL as one shared entry, with
+`stale-while-revalidate` and `stale-if-error`. Validation and upstream errors return SVG error
+badges with the matching HTTP status (inside a row, an upstream failure degrades only its own slot).
 
 ## Deployment on Vercel
 
@@ -147,9 +159,10 @@ src/
     api/v1/[...path]/route.ts  the single API Vercel Function
   components/                UI primitives (shadcn/ui style), editor, dashboard, settings
   lib/
-    badge/                   rendering engine (framework independent)
+    badge/                   rendering engine (framework independent, incl. badge-row.ts → row.ts)
     providers/               provider architecture and integrations
-    server/                  cache, database, validation, rate limits, SSRF guard, router
+    server/                  cache, database, validation, rate limits, SSRF guard, router,
+                             badge-row (row query parsing: 8 badges = 1 request)
     client/                  workspace token, settings, URL and snippet builders
 tests/                       Vitest unit and API integration tests
 scripts/generate-icons.ts    icon library generator
@@ -158,6 +171,18 @@ scripts/generate-icons.ts    icon library generator
 ## Use in your README
 
 Live instance: `https://badgecrafts.vercel.app`. Copy an image URL and wrap it in Markdown.
+
+### 8 badges = 1 request with a badge row
+
+Each `![]()` image is a separate request to GitHub's image proxy plus a separate cache entry on this
+origin. A badge row packs up to 20 badges into one SVG, so the whole strip costs one request and one
+cache entry (with one ETag). Mix custom, provider and saved badges; wrap with `cols=4` so it stays
+readable on phones. Build one visually in the [editor](https://badgecrafts.vercel.app/editor?mode=row):
+
+```md
+<!-- Eight badges, one image, one request: -->
+![badges](https://badgecrafts.vercel.app/api/v1/badge-row.svg?badgeGap=8&cols=4&0.label=downloads&0.value=361&0.icon=download&1.provider=github&1.metric=stars&1.owner=vercel&1.repo=next.js&2.provider=npm&2.metric=version&2.package=react&3.label=build&3.value=passing&3.icon=workflow&3.valueColor=%23149B6B)
+```
 
 ```md
 <!-- Static custom badge -->
